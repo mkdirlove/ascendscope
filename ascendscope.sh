@@ -1712,7 +1712,7 @@ while [ $# -gt 0 ]; do
     --recipes) RECIPES=1; shift ;;
     --no-banner) NO_BANNER=1; shift ;;
     --list) list_methods; exit 0 ;;
-    -h|--help) usage; exit 0 ;;
+    -h|--help) print_banner; usage; exit 0 ;;
     -v|--version) echo "ascendscope $VERSION"; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
