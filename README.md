@@ -32,7 +32,7 @@ A **read-only, multi-method Linux privilege-escalation auditor**. It enumerates 
 
 ## Overview
 
-`linux-privesc-audit.sh` is a single-file Bash script (currently **v1.1.0**) that runs a suite of **28 independent check methods** against the local Linux host. For each check it collects *candidate* misconfigurations and prints them in a structured report.
+`linux-privesc-audit.sh` is a single-file Bash script (currently **v1.3.0**) that runs a suite of **47 independent check methods** against the local Linux host. For each check it collects *candidate* misconfigurations and prints them in a structured report.
 
 Every finding includes:
 
@@ -50,7 +50,7 @@ The tool **reports candidates, not confirmed exploits** — every finding is mea
 
 ## Features
 
-- 🔍 **28 audit methods** covering sudo, SUID/SGID, capabilities, cron, PATH hijacking, containers, kernel, credentials, systemd, SSH, and more.
+- 🔍 **47 audit methods** covering sudo, SUID/SGID, capabilities, cron, PATH hijacking, containers, kernel, credentials, systemd, SSH, and more.
 - 📊 **Three output modes**: colorized human report, machine-readable JSON, and optional step-by-step *guided recipes*.
 - 🎯 **Target a single method** with `--method NAME` for focused checks.
 - 🔒 **Strictly read-only** — no exploitation, no file modification, no privilege escalation performed.
@@ -109,7 +109,7 @@ No build step, no dependencies to install for the core audit.
 ## Usage
 
 ```
-linux-privesc-audit v1.1.0 — multi-method Linux privilege escalation auditor (read-only)
+linux-privesc-audit v1.3.0 — multi-method Linux privilege escalation auditor (read-only)
 
 Usage:
   ./linux-privesc-audit.sh                run all methods, human-readable report
@@ -206,6 +206,25 @@ Use `--method <name>` to run a single check. Available methods:
 | 26 | `acls` | Non-root ACL grants on sensitive files |
 | 27 | `shell_rc` | World-writable shell startup files (global, root, and user) |
 | 28 | `env_secrets` | Secret-like variables in the process environment (values redacted) |
+| 29 | `init_scripts` | World-writable boot/login scripts (`rc.local`, `init.d`, `rc*.d`, `update-motd.d`, network hooks) |
+| 30 | `ld_conf` | Writable `ld.so.conf` / `conf.d`, world-writable library dirs in the linker search path |
+| 31 | `interpreter_libs` | Writable Python/Perl/Ruby/Node module dirs and interpreter library-path env vars |
+| 32 | `container` | Container detection, host block devices in privileged containers, writable cgroup `release_agent`, dangerous capabilities |
+| 33 | `proc_cmdline` | Credentials passed in process arguments (`--password`, `sshpass -p`, `mysql -p`, …) |
+| 34 | `wildcard_jobs` | Root cron jobs passing a bare `*` to `tar`/`rsync`/`chown`/`chmod` (wildcard injection) |
+| 35 | `pam` | Writable PAM configs or modules, `nullok` in `pam_unix` |
+| 36 | `backups` | Readable shadow/passwd backups and archives/dumps in common locations |
+| 37 | `cloud_creds` | Readable AWS/kube/docker/gcloud/azure/rclone credential files, Kubernetes service-account tokens |
+| 38 | `mount_config` | Writable `/etc/fstab`, `/etc/environment`, `profile.d`, `limits.conf` |
+| 39 | `root_sessions` | SUID `screen` (CVE-2017-5618 class), writable root screen/tmux sockets |
+| 40 | `db_root` | Database/cache daemons running as root |
+| 41 | `sudo_targets` | Writable files/dirs behind commands allowed by `sudo -l` |
+| 42 | `suid_writable` | Writable SUID/SGID binaries |
+| 43 | `systemd_exec` | Writable programs run by systemd `ExecStart*` lines |
+| 44 | `ssh_agent` | Connectable SSH agent sockets owned by other users |
+| 45 | `ssh_authorized_keys` | Writable `.ssh` directories and `authorized_keys` of other accounts |
+| 46 | `orphaned_files` | Files with no owning user or group |
+| 47 | `krb_ccache` | Readable Kerberos ticket caches of other accounts |
 
 Run `./linux-privesc-audit.sh --list` for the authoritative, current list of method names.
 
@@ -220,7 +239,7 @@ The default report prints a banner, host/user metadata, one section per method, 
 ```
   ▄▄▄▄ ▄▄ ▄▄ ▄▄▄▄  ...
 
-linux-privesc-audit v1.1.0 — read-only audit
+linux-privesc-audit v1.3.0 — read-only audit
 host: example  user: alice (uid=1000)  date: ...
 
 == sudo misconfiguration ==
@@ -246,7 +265,7 @@ review each item; this tool reports candidates, not confirmed exploits.
 ```json
 {
   "tool": "linux-privesc-audit",
-  "version": "1.1.0",
+  "version": "1.3.0",
   "host": "example",
   "user": "alice",
   "uid": 1000,

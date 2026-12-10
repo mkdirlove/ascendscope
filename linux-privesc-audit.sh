@@ -15,7 +15,7 @@
 #
 set -u
 
-VERSION="1.1.0"
+VERSION="1.3.0"
 FINDINGS=()          # collected finding records (pipe-delimited)
 FINDINGS_COUNT=0
 JSON_OUT=0
@@ -678,7 +678,7 @@ method_polkit() {
   # polkit local authority rules writable?
   local rulesdir ww
   for rulesdir in /etc/polkit-1/rules.d /usr/share/polkit-1/rules.d; do
-    ww=$(find "$rulesdir" -maxdepth 1 -perm -0002 -print 2>/dev/null)
+    ww=$(find "$rulesdir" -maxdepth 1 -type f -perm -0002 -print 2>/dev/null)
     [ -n "$ww" ] && finding HIGH "polkit" "World-writable polkit rules directory: $rulesdir" \
       "$(printf '%s' "$ww" | join_lines)" \
       "chmod 755; polkit rules run with elevated privilege"
@@ -1015,9 +1015,475 @@ method_env_secrets() {
 }
 
 # ---------------------------------------------------------------------------
+# method: init_scripts  (rc.local, init.d, rc.d, update-motd.d)
+# ---------------------------------------------------------------------------
+method_init_scripts() {
+  section "boot/login scripts writability (rc.local, init.d, motd)"
+  local f ff
+  # root-run boot & login scripts writable by others == code as root
+  for f in /etc/rc.local /etc/rc.d/rc.local /etc/init.d/* /etc/rc*.d/* \
+           /etc/update-motd.d/* /etc/network/if-up.d/* /etc/network/if-pre-up.d/* \
+           /etc/NetworkManager/dispatcher.d/*; do
+    for ff in $f; do
+      [ -e "$ff" ] || continue
+      [ -L "$ff" ] && continue   # rc*.d are symlinks to init.d; checked via target above
+      if ww_file "$ff"; then
+        finding CRITICAL "init_scripts" "World-writable boot/login script: $ff" \
+          "$(ls -l "$ff" 2>/dev/null)" \
+          "chown root:root && chmod 755; these run as root at boot, network events, or login (motd)"
+      fi
+    done
+  done
+  # /etc/update-motd.d is a classic SSH-login-triggered root exec surface
+  if [ -d /etc/update-motd.d ] && ww_dir /etc/update-motd.d; then
+    finding HIGH "init_scripts" "Writable /etc/update-motd.d directory" \
+      "attacker can drop a new motd script executed as root on each SSH login" \
+      "chmod 755 /etc/update-motd.d; drop files there run as root (pam_motd)"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# method: ld_conf  (/etc/ld.so.conf and conf.d — library search path injection)
+# ---------------------------------------------------------------------------
+method_ld_conf() {
+  section "ld.so.conf library search-path injection"
+  local f d dir
+  for f in /etc/ld.so.conf /etc/ld.so.conf.d; do
+    [ -e "$f" ] || continue
+    if [ -w "$f" ]; then
+      finding CRITICAL "ld_conf" "Writable linker config: $f" \
+        "$f writable by $USER_NAME — can add attacker-controlled library dir" \
+        "chown root:root && chmod 644 (dir 755); adding a path here injects libs into every dynamic binary, incl. SUID"
+    fi
+  done
+  # any directory *listed* in ld.so.conf.d that is world-writable -> plant a .so
+  if [ -d /etc/ld.so.conf.d ]; then
+    for f in /etc/ld.so.conf.d/*.conf /etc/ld.so.conf; do
+      [ -r "$f" ] || continue
+      while IFS= read -r dir; do
+        case "$dir" in ''|'#'*|include*) continue ;; esac
+        if ww_dir "$dir"; then
+          finding HIGH "ld_conf" "World-writable directory in linker search path: $dir" \
+            "listed in $f; writable by all" \
+            "chmod 755 $dir; a malicious .so here is loaded by binaries that link its soname"
+        fi
+      done < "$f"
+    done
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# method: interpreter_libs  (PYTHONPATH / writable python/perl/ruby/node module dirs)
+# ---------------------------------------------------------------------------
+method_interpreter_libs() {
+  section "interpreter library-path hijack (python/perl/ruby/node)"
+  # writable env-based search paths that cron/sudo scripts may inherit
+  local v
+  for v in PYTHONPATH PERL5LIB RUBYLIB NODE_PATH PERLLIB; do
+    if [ -n "${!v:-}" ]; then
+      note "$v set in environment: ${!v} — verify no writable component is used by root scripts"
+    fi
+  done
+  # world-writable python site-packages / dist-packages -> module shadowing for root scripts
+  local d
+  for d in /usr/lib/python*/dist-packages /usr/lib/python*/site-packages \
+           /usr/local/lib/python*/dist-packages /usr/local/lib/python*/site-packages \
+           /usr/lib/perl5 /usr/share/perl5 /usr/local/lib/site_perl \
+           /usr/lib/ruby/* /usr/lib/node_modules /usr/local/lib/node_modules; do
+    [ -d "$d" ] || continue
+    if ww_dir "$d"; then
+      finding HIGH "interpreter_libs" "World-writable interpreter module directory: $d" \
+        "$(ls -ld "$d" 2>/dev/null)" \
+        "chmod 755; a shadowing module here executes when a root-run script imports it"
+    fi
+  done
+  # a writable *.py already sitting in an importable location is the classic CTF path
+  local hits
+  # -type f: symlinks always report 777 and must not count
+  hits=$(find /usr/lib/python*/dist-packages /usr/local/lib/python*/dist-packages \
+         -maxdepth 2 -type f -name '*.py' -perm -0002 2>/dev/null | head -5)
+  [ -n "$hits" ] && finding HIGH "interpreter_libs" "World-writable Python modules on the import path" \
+    "$(printf '%s' "$hits" | join_lines)" \
+    "chmod 644; editing these runs code inside any root process that imports the module"
+}
+
+# ---------------------------------------------------------------------------
+# method: container  (container detection + breakout primitives)
+# ---------------------------------------------------------------------------
+method_container() {
+  section "container context & breakout primitives"
+  local incontainer=0
+  if [ -f /.dockerenv ] || [ -f /run/.containerenv ]; then
+    incontainer=1
+    note "container marker present (/.dockerenv or /run/.containerenv)"
+  fi
+  if grep -qaE '(docker|lxc|kubepods|containerd)' /proc/1/cgroup 2>/dev/null; then
+    incontainer=1
+    note "cgroup indicates containerized PID 1"
+  fi
+  [ "$incontainer" -eq 0 ] && note "no obvious container markers (may still be a VM/bare metal)"
+
+  # privileged container: can we see host devices / have full caps?
+  if [ "$incontainer" -eq 1 ]; then
+    if ls /dev/sda /dev/vda /dev/nvme0n1 >/dev/null 2>&1; then
+      finding HIGH "container" "Block devices visible inside container (likely --privileged)" \
+        "$(ls -1 /dev/sd* /dev/vd* /dev/nvme* 2>/dev/null | join_lines)" \
+        "Privileged container == host root: mount the host disk. Run without --privileged; drop caps"
+    fi
+    # cgroup-v1 release_agent notify-on-release breakout primitive
+    if [ -w /sys/fs/cgroup ] || find /sys/fs/cgroup -maxdepth 2 -name release_agent -writable 2>/dev/null | grep -q .; then
+      finding CRITICAL "container" "Writable cgroup release_agent (classic container escape)" \
+        "release_agent writable under /sys/fs/cgroup" \
+        "cgroup-v1 release_agent runs on the HOST as root; disable privileged mode / use cgroup v2"
+    fi
+  fi
+  # capsh: report effective capabilities (CAP_SYS_ADMIN etc. enable escapes)
+  if have capsh; then
+    local caps
+    caps=$(capsh --print 2>/dev/null | grep -i 'Current:' | head -1)
+    note "process caps: ${caps:-unknown}"
+    if printf '%s' "$caps" | grep -qiE 'cap_sys_admin|cap_sys_ptrace|cap_dac_read_search|cap_sys_module'; then
+      finding HIGH "container" "Dangerous effective capabilities held by this shell" \
+        "$caps" \
+        "cap_sys_admin/sys_module/dac_read_search enable mount/module/file-read escapes; drop them (--cap-drop)"
+    fi
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# method: proc_cmdline  (secrets in other users' process command lines)
+# ---------------------------------------------------------------------------
+method_proc_cmdline() {
+  section "secrets in process command lines (/proc/*/cmdline)"
+  local pid cmd owner hits=""
+  for pid in /proc/[0-9]*; do
+    [ -r "$pid/cmdline" ] || continue
+    cmd=$(tr '\0' ' ' < "$pid/cmdline" 2>/dev/null)
+    [ -z "$cmd" ] && continue
+    # flags that commonly carry inline credentials
+    if printf '%s' "$cmd" | grep -qiE -- '(--password[= ]|--passwd[= ]|--pass[= ]|sshpass -p|mysql[^|;]* -p[^ ]|PGPASSWORD=|(^| )[a-z_]*(token|api[_-]?key|secret)=)'; then
+      owner=$(stat -c %U "$pid" 2>/dev/null)
+      hits+="[$owner] ${cmd:0:120}"$'\n'
+    fi
+  done
+  if [ -n "$hits" ]; then
+    finding MEDIUM "proc_cmdline" "Credentials may be exposed in process arguments" \
+      "$(printf '%s' "$hits" | head -5 | join_lines)" \
+      "Pass secrets via env/files/stdin, not argv; argv is world-readable in /proc/*/cmdline"
+  else
+    note "no obvious credential-bearing process arguments visible"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# method: wildcard_jobs  (tar/rsync/chown wildcard injection in cron/sudo)
+# ---------------------------------------------------------------------------
+method_wildcard_jobs() {
+  section "wildcard-injection sinks in root jobs (tar/rsync/chown/chmod)"
+  # scan cron sources for commands that pass a '*' to injectable binaries
+  local srcs='/etc/crontab /etc/cron.d /etc/cron.hourly /etc/cron.daily /etc/cron.weekly /etc/cron.monthly'
+  local hits
+  # require the binary as a command word and a bare '*' as an argument
+  hits=$(grep -rhE '\b(tar|rsync|chown|chmod|7z|zip)\b[^|;&#]*[[:space:]/]\*([[:space:]]|$)' $srcs 2>/dev/null \
+         | grep -vE '^\s*#' | grep . | head -5)
+  if [ -n "$hits" ]; then
+    finding HIGH "wildcard_jobs" "Root job uses a shell wildcard with an injectable binary" \
+      "$(printf '%s' "$hits" | join_lines)" \
+      "tar/rsync/chown with '*' lets a crafted filename inject options (tar --checkpoint-action=exec, rsync -e). Pass './' prefix or an explicit file list; see GTFOBins"
+  else
+    note "no wildcard tar/rsync/chown patterns found in standard cron files"
+  fi
+  # a world-writable working dir implied by such jobs is the enabler — note it
+  note "if found: a job running e.g. 'tar czf bak.tgz *' in a writable dir is directly exploitable"
+}
+
+# ---------------------------------------------------------------------------
+# method: pam  (writable PAM config/modules, nullok)
+# ---------------------------------------------------------------------------
+method_pam() {
+  section "PAM configuration & modules"
+  local f ff
+  for f in /etc/pam.d/* /etc/pam.conf; do
+    for ff in $f; do
+      [ -e "$ff" ] || continue
+      if ww_file "$ff"; then
+        finding CRITICAL "pam" "World-writable PAM config: $ff" \
+          "$(ls -l "$ff" 2>/dev/null)" \
+          "chown root:root chmod 644; editing PAM rules bypasses authentication entirely"
+      fi
+    done
+  done
+  # writable PAM module directory -> drop a malicious .so
+  local d
+  for d in /lib/security /lib64/security /usr/lib/security /lib/x86_64-linux-gnu/security; do
+    [ -d "$d" ] || continue
+    ww_dir "$d" && finding CRITICAL "pam" "World-writable PAM module directory: $d" \
+      "$(ls -ld "$d" 2>/dev/null)" \
+      "chmod 755; a malicious pam_*.so here is loaded by login/sudo/su as root"
+  done
+  # nullok on auth means empty passwords accepted
+  if grep -rslE 'pam_unix\.so.*\bnullok\b' /etc/pam.d 2>/dev/null | head -3 | grep -q .; then
+    finding MEDIUM "pam" "PAM allows empty passwords (nullok)" \
+      "$(grep -rlE 'pam_unix\.so.*nullok' /etc/pam.d 2>/dev/null | join_lines)" \
+      "Remove 'nullok'/'nullok_secure'; accounts with blank passwords become loginable"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# method: backups  (readable backup/archive files, shadow backups)
+# ---------------------------------------------------------------------------
+method_backups() {
+  section "readable backups & credential archives"
+  # /var/backups and shadow/passwd copies are classic CTF loot
+  local hits
+  hits=$(find /var/backups /var/tmp /tmp /opt /srv -maxdepth 3 -type f \
+         \( -name 'shadow*' -o -name 'passwd*' -o -name '*.bak' -o -name '*.old' \
+            -o -name '*.sql' -o -name '*.tar*' -o -name '*.tgz' -o -name '*.zip' \
+            -o -name '*.kdbx' -o -name '*.pem' \) -readable 2>/dev/null | head -10)
+  [ -n "$hits" ] && finding MEDIUM "backups" "Readable backup/archive files (potential loot)" \
+    "$(printf '%s' "$hits" | join_lines)" \
+    "Review for password hashes, keys, DB dumps; restrict to root 600; rotate anything exposed"
+  # a readable shadow backup is directly crackable
+  local sb
+  for sb in /var/backups/shadow* /var/backups/passwd* /root/shadow* /tmp/shadow*; do
+    [ -r "$sb" ] || continue
+    [ -f "$sb" ] || continue
+    finding HIGH "backups" "Readable shadow/passwd backup: $sb" \
+      "$sb readable by $USER_NAME" \
+      "Contains password hashes crackable offline (john/hashcat); delete or chmod 600 root:shadow"
+  done
+}
+
+# ---------------------------------------------------------------------------
+# method: cloud_creds  (cloud / orchestrator credential files)
+# ---------------------------------------------------------------------------
+method_cloud_creds() {
+  section "cloud & orchestrator credentials"
+  local k hits=""
+  for k in /home/*/.aws/credentials /root/.aws/credentials \
+           /home/*/.kube/config /root/.kube/config \
+           /home/*/.docker/config.json /root/.docker/config.json \
+           /home/*/.config/gcloud/credentials.db /home/*/.azure/accessTokens.json \
+           /home/*/.config/rclone/rclone.conf /var/lib/kubelet/config.yaml; do
+    [ -r "$k" ] || continue
+    [ -f "$k" ] || continue
+    hits+="$k"$'\n'
+  done
+  [ -n "$hits" ] && finding HIGH "cloud_creds" "Readable cloud/orchestrator credential files" \
+    "$(printf '%s' "$hits" | join_lines)" \
+    "These grant cloud/cluster access (lateral & privesc). chmod 600; rotate keys; use instance roles/short-lived tokens"
+  # kubernetes service-account token inside a pod
+  if [ -r /var/run/secrets/kubernetes.io/serviceaccount/token ]; then
+    finding MEDIUM "cloud_creds" "Kubernetes service-account token present" \
+      "/var/run/secrets/kubernetes.io/serviceaccount/token readable" \
+      "Check RBAC of this SA (kubectl auth can-i --list); a permissive SA == cluster privesc"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# method: mount_config  (writable /etc/fstab and /etc/environment)
+# ---------------------------------------------------------------------------
+method_mount_config() {
+  section "writable system config (fstab / environment)"
+  local f
+  if [ -e /etc/fstab ] && [ -w /etc/fstab ]; then
+    finding HIGH "mount_config" "Writable /etc/fstab" \
+      "/etc/fstab writable by $USER_NAME" \
+      "chown root:root chmod 644; attacker can add a SUID-allowing mount processed at boot/mount -a"
+  fi
+  for f in /etc/environment /etc/profile.d /etc/security/limits.conf; do
+    [ -e "$f" ] || continue
+    if [ -w "$f" ]; then
+      finding HIGH "mount_config" "Writable global environment config: $f" \
+        "$f writable by $USER_NAME" \
+        "chown root:root; /etc/environment is read by PAM for all logins (inject PATH/LD_* indirectly)"
+    fi
+  done
+}
+
+# ---------------------------------------------------------------------------
+# method: root_sessions  (root screen/tmux sockets attachable by us)
+# ---------------------------------------------------------------------------
+method_root_sessions() {
+  section "attachable root screen/tmux sessions"
+  local s
+  # old SUID screen (CVE-2017-5618) and shared sockets
+  if has_special_perm /usr/bin/screen $((8#4000)) || has_special_perm /bin/screen $((8#4000)); then
+    finding HIGH "root_sessions" "SUID screen binary present (CVE-2017-5618 class)" \
+      "screen has the SUID bit" \
+      "chmod u-s; old SUID screen (<4.5.1) allows arbitrary root file write"
+  fi
+  # writable sockets that belong to root sessions
+  for s in /var/run/screen/S-root/* /tmp/tmux-0/* /run/tmux/tmux-0/*; do
+    [ -S "$s" ] || continue
+    if [ -w "$s" ]; then
+      finding HIGH "root_sessions" "Writable root multiplexer socket: $s" \
+        "$s writable by $USER_NAME" \
+        "A writable root screen/tmux socket lets you attach to a root shell (screen -x / tmux -S attach)"
+    fi
+  done
+}
+
+# ---------------------------------------------------------------------------
+# method: db_root  (databases / caches running as root — UDF/module LPE)
+# ---------------------------------------------------------------------------
+method_db_root() {
+  section "databases/services running as root"
+  have ps || { note "ps not available"; return; }
+  local hits
+  hits=$(ps -eo user,comm 2>/dev/null | awk '$1=="root" && $2 ~ /^(mysqld|mariadbd|postgres|redis-server|mongod)$/ {print $2}' | sort -u)
+  if [ -n "$hits" ]; then
+    finding MEDIUM "db_root" "Database/cache process running as root" \
+      "$(printf '%s' "$hits" | join_lines)" \
+      "Run DBs as a dedicated unprivileged user; root-owned mysqld enables UDF-based command exec, redis enables module/config write-to-disk LPE"
+  else
+    note "no common database daemons running as root"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# method: sudo_targets  (writable files/dirs behind sudo-allowed commands)
+# ---------------------------------------------------------------------------
+method_sudo_targets() {
+  section "writable targets of sudo-allowed commands"
+  have sudo || { note "sudo not installed"; return; }
+  local out rules p dir
+  out=$(sudo -n -l 2>/dev/null)
+  rules=$(printf '%s\n' "$out" | grep -E '^\s*\(')
+  if [ -z "$rules" ]; then note "no sudo command rules visible without a password"; return; fi
+  for p in $(printf '%s\n' "$rules" | grep -oE '/[A-Za-z0-9_./-]+' | sort -u); do
+    [ -e "$p" ] || continue
+    dir=$(dirname "$p")
+    if [ -w "$p" ]; then
+      finding CRITICAL "sudo_targets" "Sudo-allowed command is writable by $USER_NAME: $p" \
+        "$(ls -l "$p" 2>/dev/null)" \
+        "chown root:root && chmod 755; a writable sudo target runs attacker code as root"
+    elif [ -w "$dir" ]; then
+      finding HIGH "sudo_targets" "Directory of a sudo-allowed command is writable: $dir" \
+        "$(ls -ld "$dir" 2>/dev/null) holds $p" \
+        "chmod 755 $dir; a writable directory lets the target be replaced or shadowed"
+    fi
+  done
+}
+
+# ---------------------------------------------------------------------------
+# method: suid_writable  (SUID/SGID binaries we can modify or replace)
+# ---------------------------------------------------------------------------
+method_suid_writable() {
+  section "writable SUID/SGID binaries"
+  local f
+  while IFS= read -r f; do
+    [ -w "$f" ] || continue
+    finding CRITICAL "suid_writable" "Writable SUID/SGID binary: $f" \
+      "$(ls -l "$f" 2>/dev/null)" \
+      "chown root:root && chmod u-w,g-w; editing a SUID binary yields root"
+  done < <(find / -xdev \( -perm -4000 -o -perm -2000 \) -type f 2>/dev/null)
+}
+
+# ---------------------------------------------------------------------------
+# method: systemd_exec  (unit ExecStart targets writable by us)
+# ---------------------------------------------------------------------------
+method_systemd_exec() {
+  section "systemd ExecStart targets writable by this user"
+  local u line exe
+  for u in /etc/systemd/system/*.service /lib/systemd/system/*.service /usr/lib/systemd/system/*.service; do
+    [ -f "$u" ] || continue
+    while IFS= read -r line; do
+      exe=$(printf '%s' "${line#*=}" | sed -E 's/^[-@+!:]+//' | awk '{print $1}')
+      case "$exe" in /*) ;; *) continue ;; esac
+      if [ -e "$exe" ] && [ -w "$exe" ]; then
+        finding CRITICAL "systemd_exec" "Writable program run by systemd unit: $exe" \
+          "$u: $line" "chown root:root && chmod 755; the unit runs it under its User= (root by default) at next start"
+      elif [ -e "$exe" ] && [ -w "$(dirname "$exe")" ]; then
+        finding HIGH "systemd_exec" "Directory of a systemd-run program is writable: $(dirname "$exe")" \
+          "$u: $line" "chmod 755 the directory; the exec target can be replaced"
+      fi
+    done <<< "$(grep -E '^(ExecStart|ExecStartPre|ExecStartPost)=' "$u" 2>/dev/null)"
+  done
+}
+
+# ---------------------------------------------------------------------------
+# method: ssh_agent  (other users' SSH agent sockets we can connect to)
+# ---------------------------------------------------------------------------
+method_ssh_agent() {
+  section "foreign SSH agent sockets"
+  local s owner
+  for s in /tmp/ssh-*/agent.* /run/user/*/keyring/ssh; do
+    [ -S "$s" ] || continue
+    owner=$(stat -c %U "$s" 2>/dev/null)
+    if [ "$owner" != "$USER_NAME" ] && [ -w "$s" ]; then
+      finding CRITICAL "ssh_agent" "Connectable SSH agent socket owned by another user: $s" \
+        "owner=$owner; $USER_NAME can write to the socket" \
+        "Lock down the socket directory (chmod 700); an agent with loaded keys lets others sign as that user"
+    fi
+  done
+}
+
+# ---------------------------------------------------------------------------
+# method: ssh_authorized_keys  (other accounts' .ssh dirs / authorized_keys)
+# ---------------------------------------------------------------------------
+method_ssh_authorized_keys() {
+  section "authorized_keys & .ssh writable for other accounts"
+  local d ak
+  for d in /root /home/*; do
+    [ -d "$d" ] || continue
+    [ "$d" = "${HOME:-}" ] && continue
+    if [ -d "$d/.ssh" ] && [ -w "$d/.ssh" ]; then
+      finding CRITICAL "ssh_authorized_keys" "Writable .ssh directory of another account: $d/.ssh" \
+        "$(ls -ld "$d/.ssh" 2>/dev/null)" \
+        "chown the account's .ssh to that user and chmod 700; an attacker can plant a key for persistence or login"
+    fi
+    ak="$d/.ssh/authorized_keys"
+    if [ -f "$ak" ] && [ -w "$ak" ]; then
+      finding CRITICAL "ssh_authorized_keys" "Writable authorized_keys of another account: $ak" \
+        "$(ls -l "$ak" 2>/dev/null)" \
+        "chmod 600 and chown to the account; a writable authorized_keys grants login as that user"
+    fi
+  done
+}
+
+# ---------------------------------------------------------------------------
+# method: orphaned_files  (no owning user/group — often planted or left by deleted accounts)
+# ---------------------------------------------------------------------------
+method_orphaned_files() {
+  section "orphaned files (owner or group missing from the account databases)"
+  local hits
+  hits=$(find / -xdev \( -path /proc -o -path /sys -o -path /dev -o -path /run \) -prune -o \
+         \( -nouser -o -nogroup \) -print 2>/dev/null | head -10)
+  if [ -n "$hits" ]; then
+    finding MEDIUM "orphaned_files" "Files with no owning user or group" \
+      "$(printf '%s' "$hits" | join_lines)" \
+      "Often left by deleted accounts or planted artifacts; review and chown to a valid owner or remove"
+  else
+    note "no orphaned files on the root filesystem"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# method: krb_ccache  (Kerberos ticket caches of other accounts that we can read)
+# ---------------------------------------------------------------------------
+method_krb_ccache() {
+  section "readable Kerberos ticket caches of other accounts"
+  local c hits=""
+  for c in /tmp/krb5cc_* /var/tmp/krb5cc_* /run/user/*/krb5cc*; do
+    [ -f "$c" ] || continue
+    [ -r "$c" ] || continue
+    [ "$(stat -c %U "$c" 2>/dev/null)" = "$USER_NAME" ] && continue
+    hits+="$c"$'\n'
+  done
+  if [ -n "$hits" ]; then
+    finding HIGH "krb_ccache" "Readable Kerberos ticket cache of another account" \
+      "$(printf '%s' "$hits" | join_lines)" \
+      "chmod 600 the cache; stolen TGTs can be replayed (pass-the-ticket) until they expire"
+  else
+    note "no readable foreign Kerberos ticket caches"
+  fi
+}
+
+# ---------------------------------------------------------------------------
 # driver
 # ---------------------------------------------------------------------------
-METHODS=(sudo suid capabilities cron writable_paths groups nfs kernel credentials services ld_preload misc docker_sock polkit sudo_samedit sysctl mounts home_loot gecos suid_shells path_hijack systemd_units modprobe ssh_config lxd_sock acls shell_rc env_secrets)
+METHODS=(sudo suid capabilities cron writable_paths groups nfs kernel credentials services ld_preload misc docker_sock polkit sudo_samedit sysctl mounts home_loot gecos suid_shells path_hijack systemd_units modprobe ssh_config lxd_sock acls shell_rc env_secrets init_scripts ld_conf interpreter_libs container proc_cmdline wildcard_jobs pam backups cloud_creds mount_config root_sessions db_root sudo_targets suid_writable systemd_exec ssh_agent ssh_authorized_keys orphaned_files krb_ccache)
 
 list_methods() { printf '%s\n' "${METHODS[@]}"; }
 
