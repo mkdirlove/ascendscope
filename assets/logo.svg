@@ -1,15 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-labelledby="t d">
   <title id="t">ascendscope logo</title>
-  <desc id="d">A magnifying lens with three upward chevrons: privilege escalation, audited read-only.</desc>
-  <rect x="0" y="0" width="512" height="512" rx="96" fill="#0d1117"/>
-  <!-- lens handle -->
-  <line x1="318" y1="318" x2="404" y2="404" stroke="#38bdf8" stroke-width="40" stroke-linecap="round"/>
-  <!-- lens -->
-  <circle cx="230" cy="230" r="140" fill="#111827" stroke="#38bdf8" stroke-width="32"/>
-  <!-- three ascending chevrons -->
-  <g fill="none" stroke="#a78bfa" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
-    <polyline points="160,272 230,202 300,272"/>
-    <polyline points="160,236 230,166 300,236"/>
-    <polyline points="160,200 230,130 300,200"/>
+  <desc id="d">A red crosshair reticle around a root shell prompt: a red # and a white cursor, for read-only red team privilege-escalation auditing.</desc>
+  <rect x="0" y="0" width="512" height="512" rx="96" fill="#0a0a0b"/>
+  <!-- crosshair ring -->
+  <circle cx="256" cy="256" r="170" fill="none" stroke="#ef4444" stroke-width="12"/>
+  <!-- crosshair ticks -->
+  <g stroke="#ef4444" stroke-width="14" stroke-linecap="round">
+    <line x1="256" y1="58" x2="256" y2="98"/>
+    <line x1="256" y1="414" x2="256" y2="454"/>
+    <line x1="58" y1="256" x2="98" y2="256"/>
+    <line x1="414" y1="256" x2="454" y2="256"/>
   </g>
+  <!-- root prompt: red # -->
+  <g stroke="#ef4444" stroke-width="16" stroke-linecap="round">
+    <line x1="190" y1="212" x2="190" y2="302"/>
+    <line x1="252" y1="212" x2="252" y2="302"/>
+    <line x1="156" y1="240" x2="278" y2="240"/>
+    <line x1="156" y1="274" x2="278" y2="274"/>
+  </g>
+  <!-- blinking cursor -->
+  <line x1="306" y1="310" x2="356" y2="310" stroke="#f5f5f5" stroke-width="16" stroke-linecap="round"/>
 </svg>
