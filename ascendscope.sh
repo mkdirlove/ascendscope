@@ -55,19 +55,67 @@ sev_color() {
 
 print_banner() {
   [ "${NO_BANNER:-0}" = "1" ] && return
-  # red-team palette: 256-color reds from bright to deep
-  local g1=$'\033[38;5;210m' g2=$'\033[38;5;203m' g3=$'\033[38;5;196m' g4=$'\033[38;5;160m' \
-        g5=$'\033[38;5;124m' r="$C_RESET" b="$C_BOLD" d="$C_DIM"
-  if [ ! -t 1 ] || [ -n "${NO_COLOR:-}" ]; then g1=''; g2=''; g3=''; g4=''; g5=''; fi
-  printf '\n'
-  printf '%s%s\n' "$g1" '   _   ___  ___ ___ _  _ ___  ___  ___ ___  ___ ___ '"$r"
-  printf '%s%s\n' "$g2" '  /_\ / __|/ __| __| \| |   \/ __|/ __/ _ \| _ \ __|'"$r"
-  printf '%s%s\n' "$g3" ' / _ \\__ \ (__| _|| .` | |) \__ \ (_| (_) |  _/ _| '"$r"
-  printf '%s%s\n' "$g4" '/_/ \_\___/\___|___|_|\_|___/|___/\___\___/|_| |___|'"$r"
-  printf '%s  read-only Linux privilege-escalation auditor  ·  v%s%s\n' "$d" "$VERSION" "$r"
-  printf '\n'
-  printf '%s          [ Made with love by @mkdirlove ]\n'
-  printf '\n'
+  local r="$C_RESET" b="$C_BOLD" d="$C_DIM" variant palette c line i=0 art
+  # pick a random art variant and a random red-team palette on every run
+  variant=$(( RANDOM % 4 ))
+  case $(( RANDOM % 3 )) in
+    0) palette=(210 203 196 160 124) ;;   # classic red
+    1) palette=(214 208 202 196 160) ;;   # ember
+    *) palette=(219 213 201 197 161) ;;   # magenta-red
+  esac
+  if [ ! -t 1 ] || [ -n "${NO_COLOR:-}" ]; then palette=(); fi
+  printf "\n"
+  case "$variant" in
+    0) # figlet small
+      art=$(cat <<'EOF'
+   _   ___  ___ ___ _  _ ___  ___  ___ ___  ___ ___ 
+  /_\ / __|/ __| __| \| |   \/ __|/ __/ _ \| _ \ __|
+ / _ \\__ \ (__| _|| .` | |) \__ \ (_| (_) |  _/ _| 
+/_/ \_\___/\___|___|_|\_|___/|___/\___\___/|_| |___|
+EOF
+      )
+      ;;
+    1) # figlet smslant
+      art=$(cat <<'EOF'
+   ___   ______________  _____  _____________  ___  ____
+  / _ | / __/ ___/ __/ |/ / _ \/ __/ ___/ __ \/ _ \/ __/
+ / __ |_\ \/ /__/ _//    / // /\ \/ /__/ /_/ / ___/ _/  
+/_/ |_/___/\___/___/_/|_/____/___/\___/\____/_/  /___/  
+EOF
+      )
+      ;;
+    2) # figlet slant
+      art=$(cat <<'EOF'
+    ___   _____ _____________   ______  _____ __________  ____  ______
+   /   | / ___// ____/ ____/ | / / __ \/ ___// ____/ __ \/ __ \/ ____/
+  / /| | \__ \/ /   / __/ /  |/ / / / /\__ \/ /   / / / / /_/ / __/   
+ / ___ |___/ / /___/ /___/ /|  / /_/ /___/ / /___/ /_/ / ____/ /___   
+/_/  |_/____/\____/_____/_/ |_/_____//____/\____/\____/_/   /_____/   
+EOF
+      )
+      ;;
+    3) # figlet mini
+      art=$(cat <<'EOF'
+     __ _ _     _  __ _ _  _  _ 
+ /\ (_ / |_|\ || \(_ / / \|_)|_ 
+/--\__)\_|_| \||_/__)\_\_/|  |_ 
+EOF
+      )
+      ;;
+  esac
+  while IFS= read -r line; do
+    if [ "${#palette[@]}" -gt 0 ]; then
+      c=$(printf "\033[38;5;%sm" "${palette[i % ${#palette[@]}]}")
+      printf "%s%s%s\n" "$c" "$line" "$r"
+    else
+      printf "%s\n" "$line"
+    fi
+    i=$((i + 1))
+  done <<< "$art"
+  printf "%s  read-only Linux privilege-escalation auditor  ·  v%s%s\n" "$d" "$VERSION" "$r"
+  printf "\n"
+  printf "%s          [ Made with love by @mkdirlove ]\n"
+  printf "\n"
 }
 
 # ---------------------------------------------------------------------------
