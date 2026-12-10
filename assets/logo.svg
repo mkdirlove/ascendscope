@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-labelledby="t d">
+  <title id="t">ascendscope logo</title>
+  <desc id="d">A magnifying lens with three upward chevrons: privilege escalation, audited read-only.</desc>
+  <rect x="0" y="0" width="512" height="512" rx="96" fill="#0d1117"/>
+  <!-- lens handle -->
+  <line x1="318" y1="318" x2="404" y2="404" stroke="#38bdf8" stroke-width="40" stroke-linecap="round"/>
+  <!-- lens -->
+  <circle cx="230" cy="230" r="140" fill="#111827" stroke="#38bdf8" stroke-width="32"/>
+  <!-- three ascending chevrons -->
+  <g fill="none" stroke="#a78bfa" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="160,272 230,202 300,272"/>
+    <polyline points="160,236 230,166 300,236"/>
+    <polyline points="160,200 230,130 300,200"/>
+  </g>
+</svg>

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# linux-privesc-audit — multi-method Linux privilege escalation AUDITOR.
+# ascendscope — multi-method Linux privilege escalation AUDITOR.
 #
 # Read-only. Enumerates common privilege-escalation vectors and reports
 # findings with severity, evidence, and remediation pointers. It does NOT
@@ -8,10 +8,10 @@
 # testing, CTF labs, and hardening reviews.
 #
 # Usage:
-#   ./linux-privesc-audit.sh                # human-readable report
-#   ./linux-privesc-audit.sh --json         # machine-readable JSON report
-#   ./linux-privesc-audit.sh --method sudo  # run a single method
-#   ./linux-privesc-audit.sh --list         # list available methods
+#   ./ascendscope.sh                # human-readable report
+#   ./ascendscope.sh --json         # machine-readable JSON report
+#   ./ascendscope.sh --method sudo  # run a single method
+#   ./ascendscope.sh --list         # list available methods
 #
 set -u
 
@@ -1641,7 +1641,7 @@ list_methods() { printf '%s\n' "${METHODS[@]}"; }
 
 usage() {
   cat <<EOF
-linux-privesc-audit v$VERSION — multi-method Linux privilege escalation auditor (read-only)
+ascendscope v$VERSION — multi-method Linux privilege escalation auditor (read-only)
 
 Usage:
   $0                run all methods, human-readable report
@@ -1663,14 +1663,14 @@ while [ $# -gt 0 ]; do
     --no-banner) NO_BANNER=1; shift ;;
     --list) list_methods; exit 0 ;;
     -h|--help) usage; exit 0 ;;
-    -v|--version) echo "linux-privesc-audit $VERSION"; exit 0 ;;
+    -v|--version) echo "ascendscope $VERSION"; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
 
 [ "$JSON_OUT" -eq 0 ] && {
   print_banner
-  printf '%s%slinux-privesc-audit v%s%s — read-only audit\n' "$C_BOLD" "$C_MAGENTA" "$VERSION" "$C_RESET"
+  printf '%s%sascendscope v%s%s — read-only audit\n' "$C_BOLD" "$C_MAGENTA" "$VERSION" "$C_RESET"
   printf 'host: %s  user: %s (uid=%s)  date: %s\n' "$HOST_NAME" "$USER_NAME" "$UID_NUM" "$(date)"
 }
 
@@ -1682,7 +1682,7 @@ done
 END_TS=$(date +%s)
 
 if [ "$JSON_OUT" -eq 1 ]; then
-  printf '{\n  "tool": "linux-privesc-audit",\n  "version": "%s",\n  "host": "%s",\n  "user": "%s",\n  "uid": %s,\n  "duration_sec": %s,\n  "findings": [\n' \
+  printf '{\n  "tool": "ascendscope",\n  "version": "%s",\n  "host": "%s",\n  "user": "%s",\n  "uid": %s,\n  "duration_sec": %s,\n  "findings": [\n' \
     "$VERSION" "$HOST_NAME" "$USER_NAME" "$UID_NUM" "$((END_TS - START_TS))"
   local_i=0
   for f in "${FINDINGS[@]}"; do

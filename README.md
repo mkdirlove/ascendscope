@@ -1,4 +1,10 @@
-# linux-privesc-audit
+<p align="center">
+  <img src="assets/logo.svg" width="160" alt="ascendscope logo">
+</p>
+
+<h1 align="center">ascendscope</h1>
+
+<p align="center"><em>Read-only Linux privilege-escalation auditor.</em></p>
 
 A **read-only, multi-method Linux privilege-escalation auditor**. It enumerates common Linux privilege-escalation vectors and reports findings with severity, evidence, and remediation pointers — without exploiting, modifying, or escalating anything.
 
@@ -32,7 +38,7 @@ A **read-only, multi-method Linux privilege-escalation auditor**. It enumerates 
 
 ## Overview
 
-`linux-privesc-audit.sh` is a single-file Bash script (currently **v1.4.0**) that runs a suite of **54 independent check methods** against the local Linux host. For each check it collects *candidate* misconfigurations and prints them in a structured report.
+`ascendscope.sh` is a single-file Bash script (currently **v1.4.0**) that runs a suite of **54 independent check methods** against the local Linux host. For each check it collects *candidate* misconfigurations and prints them in a structured report.
 
 Every finding includes:
 
@@ -96,10 +102,10 @@ The script sets `set -u` (fail on unset variables) but does **not** use `set -e`
 
 ```bash
 # Clone or copy the repository, then make the script executable
-chmod +x linux-privesc-audit.sh
+chmod +x ascendscope.sh
 
 # Run it
-./linux-privesc-audit.sh
+./ascendscope.sh
 ```
 
 No build step, no dependencies to install for the core audit.
@@ -109,17 +115,17 @@ No build step, no dependencies to install for the core audit.
 ## Usage
 
 ```
-linux-privesc-audit v1.4.0 — multi-method Linux privilege escalation auditor (read-only)
+ascendscope v1.4.0 — multi-method Linux privilege escalation auditor (read-only)
 
 Usage:
-  ./linux-privesc-audit.sh                run all methods, human-readable report
-  ./linux-privesc-audit.sh --json        emit JSON report
-  ./linux-privesc-audit.sh --method NAME run one method (see --list)
-  ./linux-privesc-audit.sh --recipes     after the audit, print manual exploitation recipes per finding
-  ./linux-privesc-audit.sh --no-banner   suppress the startup banner
-  ./linux-privesc-audit.sh --list        list method names
-  ./linux-privesc-audit.sh -h|--help     this help
-  ./linux-privesc-audit.sh -v|--version  version
+  ./ascendscope.sh                run all methods, human-readable report
+  ./ascendscope.sh --json        emit JSON report
+  ./ascendscope.sh --method NAME run one method (see --list)
+  ./ascendscope.sh --recipes     after the audit, print manual exploitation recipes per finding
+  ./ascendscope.sh --no-banner   suppress the startup banner
+  ./ascendscope.sh --list        list method names
+  ./ascendscope.sh -h|--help     this help
+  ./ascendscope.sh -v|--version  version
 ```
 
 ### Command-line options
@@ -141,26 +147,26 @@ Unknown options produce an error on stderr and exit with status `2`.
 
 ```bash
 # Full human-readable audit
-./linux-privesc-audit.sh
+./ascendscope.sh
 
 # Machine-readable output (great for piping into jq)
-./linux-privesc-audit.sh --json | jq '.findings[] | select(.severity == "CRITICAL")'
+./ascendscope.sh --json | jq '.findings[] | select(.severity == "CRITICAL")'
 
 # Focus on one method
-./linux-privesc-audit.sh --method sudo
+./ascendscope.sh --method sudo
 
 # Audit + manual recipes (labs / authorized engagements only)
-./linux-privesc-audit.sh --recipes
+./ascendscope.sh --recipes
 
 # Clean output for logs / CI
-./linux-privesc-audit.sh --no-banner --json > audit.json
+./ascendscope.sh --no-banner --json > audit.json
 
 # Discover available methods
-./linux-privesc-audit.sh --list
+./ascendscope.sh --list
 
 # Show version / help
-./linux-privesc-audit.sh -v
-./linux-privesc-audit.sh --help
+./ascendscope.sh -v
+./ascendscope.sh --help
 ```
 
 ### Environment variables
@@ -233,7 +239,7 @@ Use `--method <name>` to run a single check. Available methods:
 | 53 | `logrotate` | Writable logrotate configs and `/etc/logrotate.d` (pre/postrotate runs as root) |
 | 54 | `apt_hooks` | Writable apt/dpkg config (`Pre-Invoke` hooks run as root) |
 
-Run `./linux-privesc-audit.sh --list` for the authoritative, current list of method names.
+Run `./ascendscope.sh --list` for the authoritative, current list of method names.
 
 ---
 
@@ -246,7 +252,7 @@ The default report prints a banner, host/user metadata, one section per method, 
 ```
   ▄▄▄▄ ▄▄ ▄▄ ▄▄▄▄  ...
 
-linux-privesc-audit v1.4.0 — read-only audit
+ascendscope v1.4.0 — read-only audit
 host: example  user: alice (uid=1000)  date: ...
 
 == sudo misconfiguration ==
@@ -271,7 +277,7 @@ review each item; this tool reports candidates, not confirmed exploits.
 
 ```json
 {
-  "tool": "linux-privesc-audit",
+  "tool": "ascendscope",
   "version": "1.4.0",
   "host": "example",
   "user": "alice",
@@ -347,7 +353,7 @@ Contributions are welcome. When adding or changing a method:
 - Keep evidence human-readable and bounded (the helper truncates to 400 chars).
 - Gracefully handle missing tools with `have <cmd>` and a `note`.
 - Update the `METHODS` array and this README (including the method table) when adding a new method.
-- Test both `./linux-privesc-audit.sh` and `./linux-privesc-audit.sh --json` before submitting.
+- Test both `./ascendscope.sh` and `./ascendscope.sh --json` before submitting.
 
 ---
 
