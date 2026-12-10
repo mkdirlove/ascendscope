@@ -1708,5 +1708,7 @@ else
   if [ "$FINDINGS_COUNT" -gt 0 ]; then
     echo "review each item; this tool reports candidates, not confirmed exploits."
   fi
-  [ "$RECIPES" -eq 1 ] && print_recipes
+  if [ "$RECIPES" -eq 1 ]; then
+    print_recipes
+  fi
 fi
