@@ -55,16 +55,19 @@ sev_color() {
 
 print_banner() {
   [ "${NO_BANNER:-0}" = "1" ] && return
-  local g1=$'\033[38;5;51m' g2=$'\033[38;5;45m' g3=$'\033[38;5;39m' \
-        g4=$'\033[38;5;99m' g5=$'\033[38;5;135m' r="$C_RESET" b="$C_BOLD"
+  # red-team palette: 256-color reds from bright to deep
+  local g1=$'\033[38;5;210m' g2=$'\033[38;5;203m' g3=$'\033[38;5;196m' g4=$'\033[38;5;160m' \
+        g5=$'\033[38;5;124m' r="$C_RESET" b="$C_BOLD" d="$C_DIM"
   if [ ! -t 1 ] || [ -n "${NO_COLOR:-}" ]; then g1=''; g2=''; g3=''; g4=''; g5=''; fi
   printf '\n'
-  printf '%s  ▄▄▄▄ ▄▄ ▄▄ ▄▄▄▄  ▄▄ ▄▄  ▄▄ ▄▄▄▄▄▄   ▄▄▄▄   ▄▄▄  ▄▄ ▄▄ ▄▄▄▄▄ %s\n' "$g1" "$r"
-  printf '%s ██▀▀▀ ▀███▀ ██▄██ ██ ███▄██   ██     ██▄██ ██▀██ ▀███▀   ▄█▀ %s\n' "$g2" "$r"
-  printf '%s ▀████   █   ██▄█▀ ██ ██ ▀██   ██     ██▄█▀ ▀███▀   █   ▄██▄▄ %s\n' "$g3" "$r"
+  printf '%s%s\n' "$g1" '   _   ___  ___ ___ _  _ ___  ___  ___ ___  ___ ___ '"$r"
+  printf '%s%s\n' "$g2" '  /_\ / __|/ __| __| \| |   \/ __|/ __/ _ \| _ \ __|'"$r"
+  printf '%s%s\n' "$g3" ' / _ \\__ \ (__| _|| .` | |) \__ \ (_| (_) |  _/ _| '"$r"
+  printf '%s%s\n' "$g4" '/_/ \_\___/\___|___|_|\_|___/|___/\___\___/|_| |___|'"$r"
+  printf '%s  read-only Linux privilege-escalation auditor  ·  v%s%s\n' "$d" "$VERSION" "$r"
   printf '\n'
   printf '%s  [Alex]%s  -  %s[Syd]%s  -  %s[KaitoX]%s  -  %s[Kuneh0]%s  -  %s[MR.$UD0]%s\n' \
-    "$b$g4" "$r" "$b$g3" "$r" "$b$g5" "$r" "$b$g2" "$r" "$b$g1" "$r"
+    "$b$g3" "$r" "$b$g4" "$r" "$b$g5" "$r" "$b$g2" "$r" "$b$g1" "$r"
   printf '\n'
 }
 
