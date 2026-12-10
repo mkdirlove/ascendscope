@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" width="160" alt="ascendscope logo">
+  <img src="assets/ascendscope-logo.svg" width="160" alt="ascendscope logo">
 </p>
 
 <h1 align="center">ascendscope</h1>
