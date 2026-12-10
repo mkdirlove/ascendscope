@@ -15,7 +15,7 @@
 #
 set -u
 
-VERSION="1.3.0"
+VERSION="1.4.0"
 FINDINGS=()          # collected finding records (pipe-delimited)
 FINDINGS_COUNT=0
 JSON_OUT=0
@@ -1481,9 +1481,161 @@ method_krb_ccache() {
 }
 
 # ---------------------------------------------------------------------------
+# method: cron_spool  (other accounts' crontabs we can read)
+# ---------------------------------------------------------------------------
+method_cron_spool() {
+  section "readable crontabs of other accounts"
+  local f hits=""
+  for f in /var/spool/cron/crontabs/* /var/spool/cron/*; do
+    [ -f "$f" ] || continue
+    [ -r "$f" ] || continue
+    if [ "$(stat -c %U "$f" 2>/dev/null)" != "$USER_NAME" ]; then
+      hits+="$f"$'\n'
+    fi
+  done
+  if [ -n "$hits" ]; then
+    finding MEDIUM "cron_spool" "Readable crontab of another account" \
+      "$(printf '%s' "$hits" | join_lines)" \
+      "chmod 600 crontab files; crontabs often embed credentials and reveal scheduled jobs"
+  else
+    note "no readable foreign crontabs"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# method: sudo_tokens  (sudo timestamp files: ticket reuse / foreign tickets)
+# ---------------------------------------------------------------------------
+method_sudo_tokens() {
+  section "sudo timestamp tickets (ticket reuse)"
+  local d f hits=""
+  for d in /var/run/sudo/ts /var/lib/sudo/ts /run/sudo/ts; do
+    [ -d "$d" ] || continue
+    if [ -w "$d" ]; then
+      hits+="writable sudo ts directory: $d"$'\n'
+    fi
+    for f in "$d"/*; do
+      [ -f "$f" ] || continue
+      if [ -w "$f" ] && [ "$(stat -c %U "$f" 2>/dev/null)" != "$USER_NAME" ]; then
+        hits+="foreign writable ticket: $f"$'\n'
+      fi
+    done
+  done
+  if [ -n "$hits" ]; then
+    finding HIGH "sudo_tokens" "Sudo timestamp directory or ticket writable by this user" \
+      "$(printf '%s' "$hits" | join_lines)" \
+      "Timestamp dirs must be root-owned 0700; a valid ticket lets sudo run without a password (ticket reuse)"
+  else
+    note "no writable sudo timestamp state"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# method: devices  (raw memory / disk / port devices writable by us)
+# ---------------------------------------------------------------------------
+method_devices() {
+  section "writable raw devices (memory, disks, ports)"
+  local d hits=""
+  for d in /dev/mem /dev/kmem /dev/port /dev/sd? /dev/vd? /dev/xvd? /dev/nvme?n?; do
+    [ -e "$d" ] || continue
+    if [ -w "$d" ]; then
+      hits+="$d"$'\n'
+    fi
+  done
+  if [ -n "$hits" ]; then
+    finding CRITICAL "devices" "Raw device writable by $USER_NAME" \
+      "$(printf '%s' "$hits" | join_lines)" \
+      "chmod/chown the device to root:disk 0660 (or remove); writing /dev/mem, /dev/kmem or a disk gives root"
+  else
+    note "no raw devices writable by $USER_NAME"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# method: kernel_modules  (writable module tree -> load a planted .ko as root)
+# ---------------------------------------------------------------------------
+method_kernel_modules() {
+  section "writable kernel module tree"
+  local hits
+  if [ -w /lib/modules ] || [ -w "/lib/modules/$(uname -r)" ]; then
+    finding CRITICAL "kernel_modules" "Kernel module directory writable by $USER_NAME" \
+      "$(ls -ld /lib/modules "/lib/modules/$(uname -r)" 2>/dev/null | tr '\n' ' ')" \
+      "chown root:root -R /lib/modules; a planted .ko is loaded by root via modprobe/insmod"
+  fi
+  hits=$(find /lib/modules -type f -writable 2>/dev/null | head -5)
+  if [ -n "$hits" ]; then
+    finding HIGH "kernel_modules" "Writable kernel module file(s)" \
+      "$(printf '%s' "$hits" | join_lines)" \
+      "chown root:root && chmod 644; modified .ko files execute in kernel context"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# method: writable_sockets  (root-service unix sockets we can write to)
+# ---------------------------------------------------------------------------
+method_writable_sockets() {
+  section "writable unix sockets of other accounts"
+  local s owner hits=""
+  while IFS= read -r s; do
+    [ -n "$s" ] || continue
+    # container runtime sockets are covered by docker_sock
+    case "$s" in *docker*|*containerd*|*crio*|*lxd*) continue ;; esac
+    [ -w "$s" ] || continue
+    owner=$(stat -c %U "$s" 2>/dev/null)
+    if [ "$owner" != "$USER_NAME" ]; then
+      hits+="$s (owner $owner)"$'\n'
+    fi
+  done <<< "$(find /run /var/run -xdev -type s 2>/dev/null)"
+  if [ -n "$hits" ]; then
+    finding HIGH "writable_sockets" "Writable unix socket owned by another account" \
+      "$(printf '%s' "$hits" | head -5 | join_lines)" \
+      "Restrict socket mode/group (0660 + service group); a writable root-service socket is an RPC interface into root"
+  else
+    note "no writable foreign unix sockets outside container runtimes"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# method: logrotate  (logrotate configs executed by root from cron)
+# ---------------------------------------------------------------------------
+method_logrotate() {
+  section "logrotate configuration writability"
+  local hits
+  hits=$(find /etc/logrotate.conf /etc/logrotate.d -type f -writable 2>/dev/null | head -5)
+  if [ -n "$hits" ]; then
+    finding HIGH "logrotate" "Writable logrotate config (runs as root via cron)" \
+      "$(printf '%s' "$hits" | join_lines)" \
+      "chown root:root && chmod 644; pre/postrotate blocks execute as root on each rotation"
+  fi
+  if [ -w /etc/logrotate.d ]; then
+    finding HIGH "logrotate" "Writable /etc/logrotate.d directory" \
+      "$(ls -ld /etc/logrotate.d 2>/dev/null)" \
+      "chmod 755 /etc/logrotate.d; a new config here can run commands as root on rotation"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# method: apt_hooks  (apt/dpkg config executed as root during package operations)
+# ---------------------------------------------------------------------------
+method_apt_hooks() {
+  section "apt/dpkg hook configuration writability"
+  local hits
+  hits=$(find /etc/apt/apt.conf.d /etc/dpkg/dpkg.cfg.d -maxdepth 1 -type f -writable 2>/dev/null | head -5)
+  if [ -n "$hits" ]; then
+    finding CRITICAL "apt_hooks" "Writable apt/dpkg config (Pre-Invoke hooks run as root)" \
+      "$(printf '%s' "$hits" | join_lines)" \
+      "chown root:root && chmod 644; APT::Update::Pre-Invoke / DPkg::Pre-Invoke run shell commands as root on every apt/dpkg run"
+  fi
+  if [ -w /etc/apt/apt.conf.d ] || [ -w /etc/dpkg/dpkg.cfg.d ]; then
+    finding HIGH "apt_hooks" "Writable apt/dpkg config directory" \
+      "$(ls -ld /etc/apt/apt.conf.d /etc/dpkg/dpkg.cfg.d 2>/dev/null | tr '\n' ' ')" \
+      "chmod 755 the directories; a new conf file can add root-executed hooks"
+  fi
+}
+
+# ---------------------------------------------------------------------------
 # driver
 # ---------------------------------------------------------------------------
-METHODS=(sudo suid capabilities cron writable_paths groups nfs kernel credentials services ld_preload misc docker_sock polkit sudo_samedit sysctl mounts home_loot gecos suid_shells path_hijack systemd_units modprobe ssh_config lxd_sock acls shell_rc env_secrets init_scripts ld_conf interpreter_libs container proc_cmdline wildcard_jobs pam backups cloud_creds mount_config root_sessions db_root sudo_targets suid_writable systemd_exec ssh_agent ssh_authorized_keys orphaned_files krb_ccache)
+METHODS=(sudo suid capabilities cron writable_paths groups nfs kernel credentials services ld_preload misc docker_sock polkit sudo_samedit sysctl mounts home_loot gecos suid_shells path_hijack systemd_units modprobe ssh_config lxd_sock acls shell_rc env_secrets init_scripts ld_conf interpreter_libs container proc_cmdline wildcard_jobs pam backups cloud_creds mount_config root_sessions db_root sudo_targets suid_writable systemd_exec ssh_agent ssh_authorized_keys orphaned_files krb_ccache cron_spool sudo_tokens devices kernel_modules writable_sockets logrotate apt_hooks)
 
 list_methods() { printf '%s\n' "${METHODS[@]}"; }
 
@@ -1553,6 +1705,8 @@ else
   for sev in CRITICAL HIGH MEDIUM LOW; do
     printf '  %s%s: %s%s\n' "$(sev_color "$sev")" "$sev" "${sev_count[$sev]}" "$C_RESET"
   done
-  [ "$FINDINGS_COUNT" -gt 0 ] && echo "review each item; this tool reports candidates, not confirmed exploits."
+  if [ "$FINDINGS_COUNT" -gt 0 ]; then
+    echo "review each item; this tool reports candidates, not confirmed exploits."
+  fi
   [ "$RECIPES" -eq 1 ] && print_recipes
 fi
