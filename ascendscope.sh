@@ -66,8 +66,7 @@ print_banner() {
   printf '%s%s\n' "$g4" '/_/ \_\___/\___|___|_|\_|___/|___/\___\___/|_| |___|'"$r"
   printf '%s  read-only Linux privilege-escalation auditor  ·  v%s%s\n' "$d" "$VERSION" "$r"
   printf '\n'
-  printf '%s  [Alex]%s  -  %s[Syd]%s  -  %s[KaitoX]%s  -  %s[Kuneh0]%s  -  %s[MR.$UD0]%s\n' \
-    "$b$g3" "$r" "$b$g4" "$r" "$b$g5" "$r" "$b$g2" "$r" "$b$g1" "$r"
+  printf '%s          [ Made with love by @mkdirlove ]\n'
   printf '\n'
 }
 
