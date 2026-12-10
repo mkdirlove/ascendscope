@@ -21,6 +21,7 @@ FINDINGS_COUNT=0
 JSON_OUT=0
 ONLY_METHOD=""
 RECIPES=0
+GUIDE=0
 START_TS=$(date +%s)
 USER_NAME=$(id -un)
 UID_NUM=$(id -u)
@@ -565,11 +566,38 @@ recipe() {
   printf '%s\n' "$*"
 }
 
+# severity-ordered finding records: CRITICAL first, then HIGH, MEDIUM, LOW
+ordered_findings() {
+  local want f
+  for want in CRITICAL HIGH MEDIUM LOW; do
+    for f in "${FINDINGS[@]}"; do
+      [ "${f%%|*}" = "$want" ] && printf '%s\n' "$f"
+    done
+  done
+}
+
+# --guide: numbered summary of the fastest paths, followed by the full recipes
+print_escalation_guide() {
+  local f sev method title n=0
+  printf '\n%s%s== escalation guide: fastest paths first ==%s\n' "$C_BOLD" "$C_MAGENTA" "$C_RESET"
+  printf '%s(manual steps only; verify authorization and test in a lab)%s\n' "$C_DIM" "$C_RESET"
+  while IFS= read -r f; do
+    IFS='|' read -r sev method title _ _ <<< "$f"
+    case "$sev" in CRITICAL|HIGH) ;; *) continue ;; esac
+    n=$((n + 1))
+    printf '  %d. [%s%s%s] %s  (%s)\n' "$n" "$(sev_color "$sev")" "$sev" "$C_RESET" "$title" "$method"
+  done < <(ordered_findings)
+  if [ "$n" -eq 0 ]; then
+    echo "  no CRITICAL or HIGH paths found; the recipes below cover the MEDIUM and LOW items."
+  fi
+  print_recipes
+}
+
 print_recipes() {
   [ "$FINDINGS_COUNT" -eq 0 ] && { echo "no findings — nothing to guide."; return; }
   printf '\n%s%s== guided exploitation recipes (manual — verify authorization, then run steps yourself) ==%s\n' "$C_BOLD" "$C_MAGENTA" "$C_RESET"
   local f sev method title evidence remediation
-  for f in "${FINDINGS[@]}"; do
+  while IFS= read -r f; do
     IFS='|' read -r sev method title evidence remediation <<< "$f"
     case "$method:$title" in
       docker_sock:*)
@@ -656,11 +684,165 @@ Reference: ctf-misc 'Backup Cronjob SUID Abuse' for the classic SUID-copy patter
           "1. Confirm exact version: uname -a; check distro backports (distro kernels often patched)
 2. Use linux-exploit-suggester to list candidate LPEs — confirm each manually
 3. Compile/run a specific PoC only against a lab VM running that kernel." ;;
+      init_scripts:*)
+        recipe init_scripts boot_login_script \
+          "1. ls -l the flagged script and confirm which trigger runs it (boot, network event, or SSH login for motd)
+2. Lab VM only: fire that trigger and confirm the script runs as root
+3. Prove execution with a harmless marker first (a file that only records that it ran)
+4. Fix: chown root:root and chmod 755; remove the other-writable bit" ;;
+      ld_conf:*)
+        recipe ld_conf linker_search_path \
+          "1. ls -l /etc/ld.so.conf and /etc/ld.so.conf.d/* to find the writable entry
+2. ldconfig -v lists the resolved search path; check which directories it adds
+3. Lab VM only: study how a target binary resolves a library from that path (ldd on the binary) before testing anything
+4. Fix: chown root:root and chmod 644 the config; chmod 755 any listed directory" ;;
+      interpreter_libs:*)
+        recipe interpreter_libs writable_module_path \
+          "1. Find root-run scripts that import the writable module: check cron jobs, sudo targets and systemd ExecStart files
+2. Confirm the module directory is writable with ls -ld and which interpreter runs the script
+3. Lab VM only: test a harmless module change that writes a marker file
+4. Fix: chmod 755 the directory and 644 the modules; remove PYTHONPATH and PERL5LIB overrides from root jobs" ;;
+      container:*)
+        recipe container container_escape_check \
+          "1. cat /proc/1/cgroup and ls -l /.dockerenv to confirm you are inside a container
+2. capsh --print shows effective capabilities; lsblk shows whether host disks are visible
+3. Only in an authorized CTF lab: follow the escape notes for that exact setup from your CTF materials, not generic payloads
+4. Fix: run without --privileged, use --cap-drop, and prefer cgroup v2" ;;
+      proc_cmdline:*)
+        recipe proc_cmdline credential_in_argv \
+          "1. ps -eo pid,user,args and find the process carrying credentials in its arguments
+2. Use only credentials for accounts you are authorized to use in this lab
+3. Report the exposure; do not reuse the credential anywhere else
+4. Fix: pass secrets through environment files or stdin, never argv" ;;
+      wildcard_jobs:*)
+        recipe wildcard_jobs wildcard_injection \
+          "1. Read the root cron line that passes a bare asterisk to tar, rsync, chown or chmod
+2. Look up the GTFOBins entry for that binary to see how wildcard arguments are parsed
+3. Lab VM only: reproduce the parsing in a scratch directory you own, never in a production path
+4. Fix: pass an explicit file list or a ./ prefix, and keep the job out of writable directories" ;;
+      pam:*)
+        recipe pam pam_weakness \
+          "1. ls -l /etc/pam.d/* and /lib/security to find the writable file or module
+2. Lab VM only: check the nullok rule on a disposable test account, never on a real user
+3. Fix: chown root:root and chmod 644 PAM configs; remove nullok; chmod 755 module directories" ;;
+      backups:*)
+        recipe backups readable_backup \
+          "1. ls -la and file on each candidate to see what it contains
+2. Copy it to a scratch directory you own and leave the original untouched
+3. Identify hash formats from the file header; test hashes only in the lab with john or hashcat
+4. Report the exposure; rotate any credential found and restrict the file to 600 root" ;;
+      cloud_creds:*)
+        recipe cloud_creds cloud_credentials \
+          "1. Identify the file (kubeconfig, AWS, docker, gcloud, rclone) and its owner
+2. Check only which identity it grants, for example aws sts get-caller-identity or kubectl auth can-i --list
+3. Do not use the credentials outside the authorized lab scope
+4. Fix: chmod 600, rotate the key, and move to instance roles or short-lived tokens" ;;
+      mount_config:*)
+        recipe mount_config writable_system_config \
+          "1. ls -l /etc/fstab /etc/environment and the profile.d directory
+2. Lab VM only: a writable fstab or environment file affects the next mount, boot or login; test with a harmless marker
+3. Fix: chown root:root and chmod 644" ;;
+      root_sessions:*)
+        recipe root_sessions root_multiplexer_session \
+          "1. ls -l the screen or tmux socket and check its owner
+2. If the session belongs to root and the lab scope allows it, attach read-only first (screen -x or tmux -S socket attach)
+3. Fix: chmod 700 the socket directory; remove the SUID bit from old screen builds" ;;
+      db_root:*)
+        recipe db_root database_as_root \
+          "1. Confirm the daemon, its user and its version with ps and the database version command
+2. In the lab, list the account privileges and whether file-write functions are enabled
+3. Report the exposure; a root-owned database is a risk even without a working path
+4. Fix: run the daemon as a dedicated unprivileged user and restrict file-write functions" ;;
+      sudo_targets:*)
+        recipe sudo_targets sudo_target_writable \
+          "1. sudo -l to list allowed commands
+2. For each absolute path listed, ls -l the file and its directory
+3. If the file or its directory is writable, the sudo rule runs your change as root: confirm in a lab with a harmless marker
+4. Otherwise check each binary on gtfobins.github.io and apply only the documented sudo escape in the lab
+5. Fix: chown root:root and chmod 755 the target and its directory" ;;
+      suid_writable:*)
+        recipe suid_writable writable_suid_binary \
+          "1. ls -l the SUID binary (owner root, s bit) and confirm it is writable by you
+2. Lab VM only: back up the binary with cp -p before any test
+3. Any change to a SUID binary is code execution as root; document it and restore the backup afterward
+4. Fix: chown root:root and chmod u-w,g-w" ;;
+      systemd_exec:*)
+        recipe systemd_exec writable_unit_program \
+          "1. systemctl cat <unit> to see the ExecStart line and the User= setting
+2. ls -l the program it runs and its directory
+3. Lab VM only: confirm with a harmless marker and a restart of a test unit, then restore the original file
+4. Fix: chown root:root and chmod 755 the program; keep unit directories root-owned" ;;
+      ssh_agent:*)
+        recipe ssh_agent foreign_ssh_agent \
+          "1. ls -l the agent socket and identify its owner
+2. Listing loaded public keys (ssh-add -l) is read-only; do not use the agent to sign anything outside your authorized scope
+3. Report the exposure
+4. Fix: chmod 700 the socket directory and avoid long-lived agents shared between accounts" ;;
+      ssh_authorized_keys:*)
+        recipe ssh_authorized_keys writable_authorized_keys \
+          "1. ls -l the .ssh directory and authorized_keys for each account
+2. Lab VM only: confirm the write, using a key generated for the lab account only
+3. Remove any key you added after the test
+4. Fix: chown the .ssh directory to its owner; chmod 700 the directory and 600 the file" ;;
+      orphaned_files:*)
+        recipe orphaned_files orphaned_file \
+          "1. Review the listed files: check contents and timestamps to decide whether they were planted or left by a deleted account
+2. Compare with the account database to confirm the owner no longer exists
+3. Reassign ownership or remove the file after review
+4. Fix: chown to a valid owner and review how the account was deleted" ;;
+      krb_ccache:*)
+        recipe krb_ccache foreign_ticket_cache \
+          "1. ls -l the ticket cache and confirm it belongs to another account
+2. klist -c <file> shows the principal and expiry without using the ticket
+3. Do not replay tickets outside the authorized scope; report the exposure
+4. Fix: chmod 600 the cache and let tickets expire" ;;
+      cron_spool:*)
+        recipe cron_spool readable_crontab \
+          "1. Read the crontab for the account (crontab -l -u <account> if authorized, or the file in /var/spool/cron/crontabs)
+2. Look for scheduled commands, paths and embedded credentials
+3. Use the schedule to map root jobs for the audit report
+4. Fix: chmod 600 crontab files" ;;
+      sudo_tokens:*)
+        recipe sudo_tokens sudo_ticket \
+          "1. ls -la the sudo timestamp directory and each ticket owner
+2. Confirm ticket age and scope from your own shell only (sudo -k resets your tickets)
+3. Report the exposure
+4. Fix: root-owned timestamp directory with mode 700; use tty-scoped tickets" ;;
+      devices:*)
+        recipe devices raw_device_writable \
+          "1. ls -l the raw devices (/dev/mem, /dev/kmem, /dev/sd*)
+2. Writing to memory or disk devices bypasses file permissions; never write to them on any host you do not own
+3. Check how the mode was set (udev rules, group membership) and report it
+4. Fix: chown root:disk and chmod 660; remove the user from the disk group" ;;
+      kernel_modules:*)
+        recipe kernel_modules writable_module_tree \
+          "1. ls -ld /lib/modules and the module files; check ownership and mode
+2. Loading a module runs code in kernel context: do not test on any host you do not own
+3. Report the exposure and check whether the tree sits on a writable mount
+4. Fix: chown -R root:root /lib/modules; chmod 755 directories and 644 modules" ;;
+      writable_sockets:*)
+        recipe writable_sockets writable_service_socket \
+          "1. ls -l the socket and find the service behind it (ss -xlp or lsof on the path)
+2. Read the service documentation for the protocol it accepts over the socket
+3. Test only on a lab service you control; never send commands to production services
+4. Fix: restrict the socket mode and group to the service account" ;;
+      logrotate:*)
+        recipe logrotate logrotate_hook \
+          "1. ls -l /etc/logrotate.conf and /etc/logrotate.d/* and read the pre and postrotate blocks
+2. Rotation runs as root from cron or the logrotate timer; confirm the schedule
+3. Lab VM only: add a harmless marker line in a postrotate block, confirm it runs, then restore
+4. Fix: chown root:root and chmod 644 configs; chmod 755 /etc/logrotate.d" ;;
+      apt_hooks:*)
+        recipe apt_hooks apt_hook \
+          "1. ls -l /etc/apt/apt.conf.d and /etc/dpkg/dpkg.cfg.d and read any Pre-Invoke or Post-Invoke lines
+2. apt and dpkg run these hooks as root on every package operation; confirm with a harmless marker in the lab
+3. Remove the test hook after confirming
+4. Fix: chown root:root and chmod 644; keep apt config directories root-owned" ;;
       *)
         recipe "$method" "$title" \
           "No canned recipe for this finding. Review the evidence, consult GTFOBins/HackTricks for '$method', and verify authorization before acting." ;;
     esac
-  done
+  done < <(ordered_findings)
 }
 
 # ---------------------------------------------------------------------------
@@ -1698,6 +1880,7 @@ Usage:
   $0 --json         emit JSON report
   $0 --method NAME  run one method (see --list)
   $0 --recipes      after the audit, print manual exploitation recipes per finding
+  $0 --guide        after the audit, numbered escalation guide (fastest paths first) plus recipes
   $0 --no-banner    suppress the startup banner
   $0 --list         list method names
   $0 -h|--help      this help
@@ -1710,6 +1893,7 @@ while [ $# -gt 0 ]; do
     --json) JSON_OUT=1; shift ;;
     --method) ONLY_METHOD="${2:-}"; shift 2 ;;
     --recipes) RECIPES=1; shift ;;
+    --guide) RECIPES=1; GUIDE=1; shift ;;
     --no-banner) NO_BANNER=1; shift ;;
     --list) list_methods; exit 0 ;;
     -h|--help) print_banner; usage; exit 0 ;;
@@ -1758,7 +1942,9 @@ else
   if [ "$FINDINGS_COUNT" -gt 0 ]; then
     echo "review each item; this tool reports candidates, not confirmed exploits."
   fi
-  if [ "$RECIPES" -eq 1 ]; then
+  if [ "$GUIDE" -eq 1 ]; then
+    print_escalation_guide
+  elif [ "$RECIPES" -eq 1 ]; then
     print_recipes
   fi
 fi

@@ -122,6 +122,7 @@ Usage:
   ./ascendscope.sh --json        emit JSON report
   ./ascendscope.sh --method NAME run one method (see --list)
   ./ascendscope.sh --recipes     after the audit, print manual exploitation recipes per finding
+  ./ascendscope.sh --guide       after the audit, numbered escalation guide (fastest paths first) plus recipes
   ./ascendscope.sh --no-banner   suppress the startup banner
   ./ascendscope.sh --list        list method names
   ./ascendscope.sh -h|--help     this help
@@ -135,7 +136,8 @@ Usage:
 | *(none)* | Run all methods and print a colorized human-readable report. |
 | `--json` | Emit a single JSON document to stdout (colors and banner are disabled automatically). |
 | `--method NAME` | Run only the named method (must match a name from `--list`). |
-| `--recipes` | After the audit, print manual exploitation recipes matched to each finding. |
+| `--recipes` | After the audit, print manual exploitation recipes matched to each finding, most severe first. |
+| `--guide` | After the audit, print a numbered escalation guide of the CRITICAL and HIGH paths, followed by the recipes. |
 | `--no-banner` | Suppress the ASCII-art startup banner. |
 | `--list` | Print the available method names, one per line, and exit. |
 | `-h`, `--help` | Print usage help and exit. |
@@ -304,7 +306,7 @@ Notes on JSON output:
 
 ### Guided recipes
 
-`--recipes` appends a **manual** recipe for each finding. These are printed for reference only and are never executed by the script. They reference techniques such as GTFOBins shell escapes, docker group abuse, PwnKit, wildcard sudo injection, cron hijacking, and LPE PoC workflows — with repeated reminders to verify authorization and test only in labs.
+`--recipes` appends a **manual** recipe for each finding, ordered CRITICAL to LOW. `--guide` adds a numbered summary of the fastest paths to root before the recipes. These are printed for reference only and are never executed by the script. They reference techniques such as GTFOBins shell escapes, docker group abuse, PwnKit, wildcard sudo injection, cron hijacking, and LPE PoC workflows — with repeated reminders to verify authorization and test only in labs.
 
 ---
 
